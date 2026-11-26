@@ -1,0 +1,96 @@
+#!/bin/bash
+
+set -o errexit
+set -o pipefail
+
+usage () {
+    cat <<EOF
+Usage: $0 [OPTIONS]
+    The following options may be given:
+        --network             Docker network for the OpenLDAP container (default: bridge-ldap)
+        --container-name      OpenLDAP container name (default: openldap)
+        --ldap-host           Network alias the tests use as the LDAP server (default: ldap-primary)
+        --ldap-fallback-host  Network alias the tests use as the fallback server
+                              (default: ldap-fallback)
+        --ldap-image          OpenLDAP test image (default: docker-test-openldap v2.5.0 by digest)
+        --help
+
+    Nothing is published on the host: clients on --network reach the server as
+    <ldap-host>:10389 (LDAP and StartTLS) and <ldap-host>:10636 (LDAPS).
+    The image exists for linux/amd64 only.
+EOF
+    exit 1
+}
+
+parse_arguments() {
+    for arg in "$@"; do
+        val=$(echo "$arg" | sed -e 's;^--[^=]*=;;')
+        case "$arg" in
+            --network=*) NETWORK="$val" ;;
+            --container-name=*) CONTAINER_NAME="$val" ;;
+            --ldap-host=*) LDAP_HOST="$val" ;;
+            --ldap-fallback-host=*) LDAP_FALLBACK_HOST="$val" ;;
+            --ldap-image=*) LDAP_IMAGE="$val" ;;
+            --help) usage ;;
+            *) usage ;;
+        esac
+    done
+}
+
+start_server() {
+    if ! docker network inspect "${NETWORK}" >/dev/null 2>&1; then
+        docker network create "${NETWORK}" >/dev/null || :
+    fi
+
+    docker rm -f "${CONTAINER_NAME}" >/dev/null 2>&1 || :
+    # No -p: the tests reach the server over the bridge network. Both aliases point at the one
+    # container, the suite only needs two different host names for the server and its fallback.
+    docker run -d --name "${CONTAINER_NAME}" \
+        --network "${NETWORK}" \
+        --network-alias "${LDAP_HOST}" --network-alias "${LDAP_FALLBACK_HOST}" \
+        "${LDAP_IMAGE}" >/dev/null
+}
+
+wait_ready() {
+    # Probe the way the tests connect: from a throwaway container on the same network, by alias.
+    # The search must return a user of the planetexpress data, so an answer proves that slapd
+    # listens and that the data is loaded. The image carries ldapsearch itself.
+    local probe_name="${CONTAINER_NAME}-probe"
+    docker rm -f "${probe_name}" >/dev/null 2>&1 || :
+    for _ in $(seq 1 60); do
+        if timeout 30 docker run --rm --name "${probe_name}" --network "${NETWORK}" \
+                --entrypoint ldapsearch "${LDAP_IMAGE}" \
+                -x -LLL -o nettimeout=5 -H "ldap://${LDAP_HOST}:${LDAP_PORT}" \
+                -b "ou=people,dc=planetexpress,dc=com" "(uid=hermes)" dn 2>/dev/null \
+                | grep -q '^dn: '; then
+            return 0
+        fi
+        docker rm -f "${probe_name}" >/dev/null 2>&1 || :
+        if [[ "$(docker inspect -f '{{.State.Running}}' "${CONTAINER_NAME}" 2>/dev/null)" != "true" ]]; then
+            echo "OpenLDAP container ${CONTAINER_NAME} is not running"
+            break
+        fi
+        sleep 1
+    done
+
+    echo "OpenLDAP is not reachable at ${LDAP_HOST}:${LDAP_PORT} on network ${NETWORK}"
+    docker logs "${CONTAINER_NAME}" || :
+    exit 1
+}
+
+main() {
+    NETWORK=bridge-ldap
+    CONTAINER_NAME=openldap
+    LDAP_HOST=ldap-primary
+    LDAP_FALLBACK_HOST=ldap-fallback
+    LDAP_PORT=10389
+    LDAP_IMAGE=ghcr.io/rroemhild/docker-test-openldap:v2.5.0@sha256:3470e15c60119a1c0392cc162cdce71edfb42b55affdc69da574012f956317cd
+
+    parse_arguments "$@"
+    start_server
+    wait_ready
+
+    echo "OpenLDAP bootstrap complete"
+}
+
+main "$@"

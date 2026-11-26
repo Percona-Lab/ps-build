@@ -61,6 +61,7 @@ SOURCES_DIR=$ROOT_DIR/sources
 mkdir -p ${SOURCES_DIR}
 KMIP_CONTAINER_NAME=${KMIP_CONTAINER_NAME:-kms}
 KMIP_CERTS_DIR=${KMIP_CERTS_DIR:-/tmp/certs}
+LDAP_CONTAINER_NAME=${LDAP_CONTAINER_NAME:-openldap}
 
 WORK_DIR=${3:-$ROOT_DIR/${SOURCE_IMAGE}_${CMAKE_BUILD_TYPE}}
 
@@ -86,6 +87,9 @@ cleanup() {
     restore_ownership || { [[ ${status} -ne 0 ]] || status=1; }
     if [[ "${KEYRING_KMIP_MTR}" == 'yes' ]]; then
         docker rm -f "${KMIP_CONTAINER_NAME}" "${KMIP_CONTAINER_NAME}-probe" >/dev/null 2>&1 || :
+    fi
+    if [[ "${AUTH_LDAP_MTR}" == 'yes' ]]; then
+        docker rm -f "${LDAP_CONTAINER_NAME}" "${LDAP_CONTAINER_NAME}-probe" >/dev/null 2>&1 || :
     fi
     exit "${status}"
 }
@@ -165,6 +169,29 @@ if [[ "${KEYRING_KMIP_MTR}" == 'yes' ]]; then
     KMIP_MOUNT_CERTS="--mount type=bind,source=${KMIP_CERTS_DIR},destination=/tmp/certs"
 fi
 
+# The auth_ldap suite needs a directory server. One OpenLDAP container serves the tests that use
+# the planetexpress data. The variables are passed even when the server did not start, so those
+# tests fail on their own and the other suites of the worker still run.
+AUTH_LDAP_MTR=no
+if [[ ",${MTR_SUITES}," =~ ,auth_ldap(\|(no)?big)?, ]]; then
+    AUTH_LDAP_MTR=yes
+    # Shares the Vault or KMIP network when one of them runs too.
+    TEST_DOCKER_NETWORK=${TEST_DOCKER_NETWORK:-bridge-ldap}
+
+    if ! bash "${SCRIPTS_DIR}/bootstrap-openldap" \
+            --network="${TEST_DOCKER_NETWORK}" \
+            --container-name="${LDAP_CONTAINER_NAME}" \
+            --ldap-host=ldap-primary \
+            --ldap-fallback-host=ldap-fallback; then
+        echo "WARNING: bootstrap-openldap failed; the auth_ldap tests will fail to connect"
+    fi
+
+    # The suite masks the four values in its output by value, so all four must differ. The
+    # fallback is the same container under its second alias and its LDAPS port.
+    LDAP_DOCKER_ENV="-e MTR_LDAP_HOST=ldap-primary -e MTR_LDAP_PORT=10389"
+    LDAP_DOCKER_ENV+=" -e MTR_LDAP_FALLBACK_HOST=ldap-fallback -e MTR_LDAP_FALLBACK_PORT=10636"
+fi
+
 if [[ -n "${TEST_DOCKER_NETWORK}" ]]; then
     TEST_DOCKER_NETWORK_FLAG="--network ${TEST_DOCKER_NETWORK}"
 fi
@@ -187,6 +214,7 @@ docker run --rm --shm-size=32G \
     ${CI_FS_DOCKER_FLAG} \
     ${TEST_DOCKER_NETWORK_FLAG} \
     ${KMIP_MOUNT_CERTS} \
+    ${LDAP_DOCKER_ENV} \
     ${TEST_IMAGE} \
     sh -c "
     set -o errexit
@@ -237,6 +265,16 @@ docker run --rm --shm-size=32G \
             sudo chown -R mysql:mysql \$d
         fi
     done
+
+    # One auth_ldap test loads its users with ldapadd. A test image without the LDAP client
+    # tools gets them here, and a failed install leaves that one test to fail on its own.
+    if [ '${AUTH_LDAP_MTR}' = yes ] && ! command -v ldapadd >/dev/null 2>&1; then
+        if [ -f /usr/bin/yum ]; then
+            sudo yum -y install openldap-clients || :
+        else
+            { sudo apt-get update && sudo apt-get install -y ldap-utils; } || :
+        fi
+    fi
 
     bash -x /tmp/scripts/test-binary-parallel-mtr /tmp/work/
 " 2>&1 | tee ${WORK_DIR}/mtr-test_${MTR_RUN_TAG}.log
