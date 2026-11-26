@@ -169,8 +169,8 @@ if [[ "${KEYRING_KMIP_MTR}" == 'yes' ]]; then
     KMIP_MOUNT_CERTS="--mount type=bind,source=${KMIP_CERTS_DIR},destination=/tmp/certs"
 fi
 
-# The auth_ldap suite needs a directory server. One OpenLDAP container serves the tests that use
-# the planetexpress data. The variables are passed even when the server did not start, so those
+# The auth_ldap suite needs a directory server. One OpenLDAP container holds the planetexpress
+# data and the SASL data. The variables are passed even when the server did not start, so the
 # tests fail on their own and the other suites of the worker still run.
 AUTH_LDAP_MTR=no
 if [[ ",${MTR_SUITES}," =~ ,auth_ldap(\|(no)?big)?, ]]; then

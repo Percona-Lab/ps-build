@@ -12,12 +12,13 @@ Usage: $0 [OPTIONS]
         --ldap-host           Network alias the tests use as the LDAP server (default: ldap-primary)
         --ldap-fallback-host  Network alias the tests use as the fallback server
                               (default: ldap-fallback)
-        --ldap-image          OpenLDAP test image (default: docker-test-openldap v2.5.0 by digest)
+        --ldap-image          Ready OpenLDAP test image. Without it the image is built from the
+                              openldap directory next to this script.
         --help
 
     Nothing is published on the host: clients on --network reach the server as
     <ldap-host>:10389 (LDAP and StartTLS) and <ldap-host>:10636 (LDAPS).
-    The image exists for linux/amd64 only.
+    The server holds dc=planetexpress,dc=com and dc=example,dc=com (SASL SCRAM-SHA-1).
 EOF
     exit 1
 }
@@ -35,6 +36,14 @@ parse_arguments() {
             *) usage ;;
         esac
     done
+}
+
+build_image() {
+    # The image is built on the worker, so it has the architecture of the worker.
+    if [[ -z "${LDAP_IMAGE}" ]]; then
+        LDAP_IMAGE=ps-build-openldap-test:local
+        docker build -t "${LDAP_IMAGE}" "${BUILD_CONTEXT}"
+    fi
 }
 
 start_server() {
@@ -84,9 +93,11 @@ main() {
     LDAP_HOST=ldap-primary
     LDAP_FALLBACK_HOST=ldap-fallback
     LDAP_PORT=10389
-    LDAP_IMAGE=ghcr.io/rroemhild/docker-test-openldap:v2.5.0@sha256:3470e15c60119a1c0392cc162cdce71edfb42b55affdc69da574012f956317cd
+    LDAP_IMAGE=
+    BUILD_CONTEXT="$(cd "$(dirname "$0")" && pwd -P)/openldap"
 
     parse_arguments "$@"
+    build_image
     start_server
     wait_ready
 
