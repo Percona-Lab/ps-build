@@ -170,8 +170,8 @@ if [[ "${KEYRING_KMIP_MTR}" == 'yes' ]]; then
 fi
 
 # The auth_ldap suite needs a directory server. One OpenLDAP container holds the planetexpress
-# data and the SASL data. The variables are passed even when the server did not start, so the
-# tests fail on their own and the other suites of the worker still run.
+# data, the SASL data and the Active Directory style data. The variables are passed even when the
+# server did not start, so the tests fail on their own and the other suites of the worker still run.
 AUTH_LDAP_MTR=no
 if [[ ",${MTR_SUITES}," =~ ,auth_ldap(\|(no)?big)?, ]]; then
     AUTH_LDAP_MTR=yes

@@ -13,6 +13,10 @@ LDAP_DOMAIN=planetexpress.com
 ADMIN_DN="cn=admin,dc=planetexpress,dc=com"
 ADMIN_PASSWORD=GoodNewsEveryone
 EXAMPLE_ADMIN_DN="cn=admin,dc=example,dc=com"
+PERCONATEST_DIR=/opt/openldap/perconatest
+PERCONATEST_ADMIN_DN="cn=admin,dc=perconatest,dc=com"
+PERCONATEST_USERS_DN="cn=Users,dc=perconatest,dc=com"
+PERCONATEST_USER_DN="cn=zoidberg,${PERCONATEST_USERS_DN}"
 
 configure_package() {
     debconf-set-selections <<EOF
@@ -42,8 +46,8 @@ make_certificate() {
 }
 
 start_slapd() {
-    mkdir -p /var/lib/ldap-example
-    chown -R openldap:openldap /etc/ldap /var/lib/ldap-example
+    mkdir -p /var/lib/ldap-example /var/lib/ldap-perconatest
+    chown -R openldap:openldap /etc/ldap /var/lib/ldap-example /var/lib/ldap-perconatest
     slapd -h "ldapi:///" -u openldap -g openldap
     for _ in $(seq 1 30); do
         if ldapsearch -Q -Y EXTERNAL -H ldapi:/// -b cn=config -s base dn >/dev/null 2>&1; then
@@ -85,6 +89,13 @@ load_example() {
     ldapadd -x -H ldapi:/// -D "${EXAMPLE_ADMIN_DN}" -w "${ADMIN_PASSWORD}" -f "${EXAMPLE_DIR}/data.ldif"
 }
 
+load_perconatest() {
+    ldapmodify -Q -Y EXTERNAL -H ldapi:/// -f "${PERCONATEST_DIR}/schema.ldif"
+    ldapmodify -Q -Y EXTERNAL -H ldapi:/// -f "${PERCONATEST_DIR}/database.ldif"
+    ldapadd -x -H ldapi:/// -D "${PERCONATEST_ADMIN_DN}" -w "${ADMIN_PASSWORD}" \
+        -f "${PERCONATEST_DIR}/data.ldif"
+}
+
 check_directories() {
     # A simple bind of a planetexpress user, as auth_ldap_simple does it.
     ldapwhoami -x -H ldapi:/// -D "cn=Hermes Conrad,ou=people,dc=planetexpress,dc=com" -w hermes
@@ -95,6 +106,24 @@ check_directories() {
         echo "A SCRAM-SHA-1 bind with a wrong password was accepted"
         exit 1
     fi
+
+    # A simple bind of the perconatest user and a search by sAMAccountName, as
+    # auth_ldap_simple_ad does them.
+    ldapwhoami -x -H ldapi:/// -D "${PERCONATEST_USER_DN}" -w Bergzoid11
+    ldapsearch -x -LLL -H ldapi:/// -D "${PERCONATEST_USER_DN}" -w Bergzoid11 \
+            -b "${PERCONATEST_USERS_DN}" "samAccountName=zoidberg" dn \
+        | grep -i -x "dn: ${PERCONATEST_USER_DN}"
+
+    if ldapwhoami -x -H ldapi:/// -D "${PERCONATEST_USER_DN}" -w wrong >/dev/null 2>&1; then
+        echo "A simple bind with a wrong password was accepted"
+        exit 1
+    fi
+
+    if ldapsearch -x -LLL -H ldapi:/// -b "${PERCONATEST_USERS_DN}" "samAccountName=zoidberg" dn \
+            2>/dev/null | grep -q '^dn: '; then
+        echo "An anonymous search read the perconatest directory"
+        exit 1
+    fi
 }
 
 configure_package
@@ -102,5 +131,6 @@ make_certificate
 start_slapd
 load_planetexpress
 load_example
+load_perconatest
 check_directories
 stop_slapd

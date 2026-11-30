@@ -15,6 +15,7 @@ RUN apt-get update \
 
 COPY --from=planetexpress /opt/openldap/bootstrap /opt/openldap/bootstrap
 COPY example /opt/openldap/example
+COPY perconatest /opt/openldap/perconatest
 COPY setup-slapd /usr/local/bin/setup-slapd
 
 # The configuration and the data are loaded at build time, so a container is ready as soon as

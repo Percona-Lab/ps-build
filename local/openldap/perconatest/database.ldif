@@ -1,0 +1,15 @@
+# Third database of the server: dc=perconatest,dc=com, the directory of auth_ldap_simple_ad.
+# As in Active Directory, only a bound user reads it.
+dn: olcDatabase=mdb,cn=config
+changetype: add
+objectClass: olcDatabaseConfig
+objectClass: olcMdbConfig
+olcDatabase: mdb
+olcDbDirectory: /var/lib/ldap-perconatest
+olcSuffix: dc=perconatest,dc=com
+olcRootDN: cn=admin,dc=perconatest,dc=com
+olcRootPW: GoodNewsEveryone
+olcDbIndex: objectClass eq
+olcDbIndex: sAMAccountName eq
+olcAccess: {0}to attrs=userPassword by self write by anonymous auth by * none
+olcAccess: {1}to * by users read by anonymous auth by * none

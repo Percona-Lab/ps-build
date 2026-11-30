@@ -18,7 +18,8 @@ Usage: $0 [OPTIONS]
 
     Nothing is published on the host: clients on --network reach the server as
     <ldap-host>:10389 (LDAP and StartTLS) and <ldap-host>:10636 (LDAPS).
-    The server holds dc=planetexpress,dc=com and dc=example,dc=com (SASL SCRAM-SHA-1).
+    The server holds dc=planetexpress,dc=com, dc=example,dc=com (SASL SCRAM-SHA-1) and
+    dc=perconatest,dc=com (Active Directory schema).
 EOF
     exit 1
 }
