@@ -48,6 +48,10 @@ make_certificate() {
 start_slapd() {
     mkdir -p /var/lib/ldap-example /var/lib/ldap-perconatest
     chown -R openldap:openldap /etc/ldap /var/lib/ldap-example /var/lib/ldap-perconatest
+    # slapd sizes its descriptor table from the open-file limit and aborts when a Docker host
+    # sets that limit very high. The test suite needs far fewer than 1024 descriptors.
+    echo "open-file limit before: $(ulimit -n)"
+    ulimit -n 1024
     slapd -h "ldapi:///" -u openldap -g openldap
     for _ in $(seq 1 30); do
         if ldapsearch -Q -Y EXTERNAL -H ldapi:/// -b cn=config -s base dn >/dev/null 2>&1; then

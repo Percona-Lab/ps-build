@@ -55,7 +55,9 @@ start_server() {
     docker rm -f "${CONTAINER_NAME}" >/dev/null 2>&1 || :
     # No -p: the tests reach the server over the bridge network. Both aliases point at the one
     # container, the suite only needs two different host names for the server and its fallback.
+    # slapd aborts when the open-file limit of the host is very high, so the container gets 1024.
     docker run -d --name "${CONTAINER_NAME}" \
+        --ulimit nofile=1024:1024 \
         --network "${NETWORK}" \
         --network-alias "${LDAP_HOST}" --network-alias "${LDAP_FALLBACK_HOST}" \
         "${LDAP_IMAGE}" >/dev/null
