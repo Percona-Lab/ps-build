@@ -47,11 +47,15 @@ build_image() {
     fi
 }
 
-start_server() {
+create_network() {
+    # The test container joins this network even when the server fails to start, so it is
+    # created before anything else can fail.
     if ! docker network inspect "${NETWORK}" >/dev/null 2>&1; then
         docker network create "${NETWORK}" >/dev/null || :
     fi
+}
 
+start_server() {
     docker rm -f "${CONTAINER_NAME}" >/dev/null 2>&1 || :
     # No -p: the tests reach the server over the bridge network. Both aliases point at the one
     # container, the suite only needs two different host names for the server and its fallback.
@@ -100,6 +104,7 @@ main() {
     BUILD_CONTEXT="$(cd "$(dirname "$0")" && pwd -P)/openldap"
 
     parse_arguments "$@"
+    create_network
     build_image
     start_server
     wait_ready

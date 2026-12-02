@@ -183,7 +183,7 @@ if [[ ",${MTR_SUITES}," =~ ,auth_ldap(\|(no)?big)?, ]]; then
             --container-name="${LDAP_CONTAINER_NAME}" \
             --ldap-host=ldap-primary \
             --ldap-fallback-host=ldap-fallback; then
-        echo "WARNING: bootstrap-openldap failed; the auth_ldap tests will fail to connect"
+        echo "WARNING: bootstrap-openldap failed, so the auth_ldap tests will fail to connect"
     fi
 
     # The suite masks the four values in its output by value, so all four must differ. The
