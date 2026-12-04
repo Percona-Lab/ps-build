@@ -1,0 +1,22 @@
+dn: dc=perconatest,dc=com
+objectClass: top
+objectClass: dcObject
+objectClass: organization
+o: Percona Test
+dc: perconatest
+
+dn: cn=Users,dc=perconatest,dc=com
+objectClass: top
+objectClass: container
+cn: Users
+
+# The user of auth_ldap_simple_ad. The test binds with this DN and finds it by sAMAccountName.
+dn: cn=zoidberg,cn=Users,dc=perconatest,dc=com
+objectClass: top
+objectClass: person
+objectClass: organizationalPerson
+objectClass: securityPrincipal
+cn: zoidberg
+sn: Zoidberg
+sAMAccountName: zoidberg
+userPassword: Bergzoid11
