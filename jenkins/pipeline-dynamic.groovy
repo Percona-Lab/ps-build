@@ -363,7 +363,7 @@ void syncDirToS3(String SRC_DIRECTORY, String DST_DIRECTORY, String EXCLUDE_PATT
         sh """
             retry=0
             S3_PATH=${S3_ROOT_DIR}/${DST_DIRECTORY}/
-            until [ \$retry -eq ${MAX_S3_RETRIES} ] || aws s3 sync --no-progress --acl public-read --exclude '${EXCLUDE_PATTERN}' ${SRC_DIRECTORY} \$S3_PATH; do
+            until [ \$retry -eq ${MAX_S3_RETRIES} ] || aws s3 sync --no-progress --exclude '${EXCLUDE_PATTERN}' ${SRC_DIRECTORY} \$S3_PATH; do
                 sleep 5
                 retry=\$((retry+1))
             done
@@ -377,10 +377,21 @@ void uploadFileToS3(String SRC_FILE_PATH, String DST_DIRECTORY, String DST_FILE_
         sh """
             retry=0
             S3_PATH=${S3_ROOT_DIR}/${DST_DIRECTORY}/${DST_FILE_NAME}
-            until [ \$retry -eq ${MAX_S3_RETRIES} ] || aws s3 cp --no-progress --acl public-read ${SRC_FILE_PATH} \$S3_PATH; do
+            until [ \$retry -eq ${MAX_S3_RETRIES} ] || aws s3 cp --no-progress ${SRC_FILE_PATH} \$S3_PATH; do
                 sleep 5
                 retry=\$((retry+1))
             done
+        """
+    }
+}
+
+// Appends a 7-day presigned link for an uploaded object to the public_url artifact.
+// The signed URL stays out of the console log. A failed presign leaves an aws s3 cp hint.
+void appendPresignedUrl(String LABEL, String S3_KEY) {
+    withCredentials([[$class: 'AmazonWebServicesCredentialsBinding', accessKeyVariable: 'AWS_ACCESS_KEY_ID', credentialsId: AWS_CREDENTIALS_ID, secretKeyVariable: 'AWS_SECRET_ACCESS_KEY']]) {
+        sh """#!/bin/bash
+            URL=\$(aws s3 presign --region us-east-2 --expires-in 604800 ${S3_ROOT_DIR}/${S3_KEY} 2>/dev/null) || URL="aws s3 cp ${S3_ROOT_DIR}/${S3_KEY} ."
+            echo "${LABEL} - \${URL}" >> public_url
         """
     }
 }
@@ -806,7 +817,7 @@ void recordCheckpoint(Integer WORKER_ID, String suite) {
             set +e
             mkdir -p ${WORK_DIR}/checkpoint
             echo '${suite}' >> ${WORK_DIR}/checkpoint/done_${env.BUILD_NUMBER}_${WORKER_ID}.txt
-            aws s3 cp --no-progress --acl public-read \
+            aws s3 cp --no-progress \
                 ${WORK_DIR}/checkpoint/done_${env.BUILD_NUMBER}_${WORKER_ID}.txt \
                 ${S3_ROOT_DIR}/${BUILD_TAG_BINARIES}/checkpoint/done_${env.BUILD_NUMBER}_${WORKER_ID}.txt || true
             exit 0
@@ -1255,6 +1266,11 @@ pipeline {
 
                             // Normalize USE_CCACHE: default to 'yes' if param is missing (PKG-1279)
                             env.USE_CCACHE = params.USE_CCACHE ?: 'yes'
+                            // Builds of private sources keep their compiled objects out of the shared cache.
+                            def sourceRepo = params.GIT_REPO ?: ''
+                            if (sourceRepo.contains('post-eol') || sourceRepo.contains('private') || sourceRepo.contains('eol-dev')) {
+                                env.USE_CCACHE = 'no'
+                            }
 
                             // Set BUILD_PARAMS_TYPE based on ANALYZER_OPTS
                             if (env.ANALYZER_OPTS) {
@@ -1354,14 +1370,14 @@ pipeline {
                             if (BIN_FILE_NAME != '') {
                                 uploadFileToS3("$BIN_FILE_NAME", "$BUILD_TAG", 'binary.tar.gz')
                                 sh "rm -f $BIN_FILE_NAME"
-                                sh "echo 'binary    - https://s3.us-east-2.amazonaws.com/ps-build-cache/${BUILD_TAG}/binary.tar.gz' >> public_url"
+                                appendPresignedUrl('binary   ', "${BUILD_TAG}/binary.tar.gz")
                                 archive_public_url = true
                             } else {
                                 error('Cannot find compiled archive')
                             }
                             if (LOG_FILE_NAME != '') {
                                 uploadFileToS3("$LOG_FILE_NAME", "$BUILD_TAG", 'build.log.gz')
-                                sh "echo 'build log - https://s3.us-east-2.amazonaws.com/ps-build-cache/${BUILD_TAG}/build.log.gz' >> public_url"
+                                appendPresignedUrl('build log', "${BUILD_TAG}/build.log.gz")
                                 archive_public_url = true
                                 archiveArtifacts 'build.log.gz'
                                 sh '''
