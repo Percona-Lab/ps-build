@@ -26,7 +26,7 @@ void build(String CMAKE_BUILD_TYPE) {
 
             echo Archive test: \$(date -u "+%s")
             rm -rf ./sources/results/PS
-            until aws s3 sync --no-progress --acl public-read --exclude 'binary.tar.gz' ./sources/results/ s3://ps-build-cache/${BUILD_TAG}/${CMAKE_BUILD_TYPE}/; do
+            until aws s3 sync --no-progress --exclude 'binary.tar.gz' ./sources/results/ s3://ps-build-cache/${BUILD_TAG}/${CMAKE_BUILD_TYPE}/; do
                 sleep 5
             done
         """
