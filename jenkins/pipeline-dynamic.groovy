@@ -363,7 +363,7 @@ void syncDirToS3(String SRC_DIRECTORY, String DST_DIRECTORY, String EXCLUDE_PATT
         sh """
             retry=0
             S3_PATH=${S3_ROOT_DIR}/${DST_DIRECTORY}/
-            until [ \$retry -eq ${MAX_S3_RETRIES} ] || aws s3 sync --no-progress --acl public-read --exclude '${EXCLUDE_PATTERN}' ${SRC_DIRECTORY} \$S3_PATH; do
+            until [ \$retry -eq ${MAX_S3_RETRIES} ] || aws s3 sync --no-progress --exclude '${EXCLUDE_PATTERN}' ${SRC_DIRECTORY} \$S3_PATH; do
                 sleep 5
                 retry=\$((retry+1))
             done
@@ -377,10 +377,38 @@ void uploadFileToS3(String SRC_FILE_PATH, String DST_DIRECTORY, String DST_FILE_
         sh """
             retry=0
             S3_PATH=${S3_ROOT_DIR}/${DST_DIRECTORY}/${DST_FILE_NAME}
-            until [ \$retry -eq ${MAX_S3_RETRIES} ] || aws s3 cp --no-progress --acl public-read ${SRC_FILE_PATH} \$S3_PATH; do
+            until [ \$retry -eq ${MAX_S3_RETRIES} ] || aws s3 cp --no-progress ${SRC_FILE_PATH} \$S3_PATH; do
                 sleep 5
                 retry=\$((retry+1))
             done
+        """
+    }
+}
+
+// True when the repository answers an anonymous git request. Unknown or unreachable counts as private.
+boolean repoIsPublic(String REPO) {
+    def repoUrl = (REPO ?: '').trim().replaceAll('/+$', '').replaceAll('\\.git$', '')
+    if (!repoUrl.startsWith('https://')) {
+        return false
+    }
+    def httpCode = sh(returnStdout: true, script: """#!/bin/bash
+        curl -q -s -o /dev/null -w '%{http_code}' --max-time 20 '${repoUrl}.git/info/refs?service=git-upload-pack' || true
+    """).trim()
+    return httpCode == '200'
+}
+
+// Appends a download line for an uploaded object to the public_url artifact.
+// Public repositories get a 7-day presigned link, kept out of the console log.
+// Private or unknown repositories get the authenticated aws s3 cp command only.
+void appendDownloadLink(String LABEL, String S3_KEY) {
+    if (env.REPO_IS_PUBLIC != 'yes') {
+        sh "echo '${LABEL} - aws s3 cp ${S3_ROOT_DIR}/${S3_KEY} .' >> public_url"
+        return
+    }
+    withCredentials([[$class: 'AmazonWebServicesCredentialsBinding', accessKeyVariable: 'AWS_ACCESS_KEY_ID', credentialsId: AWS_CREDENTIALS_ID, secretKeyVariable: 'AWS_SECRET_ACCESS_KEY']]) {
+        sh """#!/bin/bash
+            URL=\$(aws s3 presign --region us-east-2 --expires-in 604800 ${S3_ROOT_DIR}/${S3_KEY} 2>/dev/null) || URL="aws s3 cp ${S3_ROOT_DIR}/${S3_KEY} ."
+            echo "${LABEL} - \${URL}" >> public_url
         """
     }
 }
@@ -806,7 +834,7 @@ void recordCheckpoint(Integer WORKER_ID, String suite) {
             set +e
             mkdir -p ${WORK_DIR}/checkpoint
             echo '${suite}' >> ${WORK_DIR}/checkpoint/done_${env.BUILD_NUMBER}_${WORKER_ID}.txt
-            aws s3 cp --no-progress --acl public-read \
+            aws s3 cp --no-progress \
                 ${WORK_DIR}/checkpoint/done_${env.BUILD_NUMBER}_${WORKER_ID}.txt \
                 ${S3_ROOT_DIR}/${BUILD_TAG_BINARIES}/checkpoint/done_${env.BUILD_NUMBER}_${WORKER_ID}.txt || true
             exit 0
@@ -1255,6 +1283,11 @@ pipeline {
 
                             // Normalize USE_CCACHE: default to 'yes' if param is missing (PKG-1279)
                             env.USE_CCACHE = params.USE_CCACHE ?: 'yes'
+                            // Only public repositories share the ccache archive. Unknown repositories count as private.
+                            env.REPO_IS_PUBLIC = repoIsPublic(params.GIT_REPO) ? 'yes' : 'no'
+                            if (env.REPO_IS_PUBLIC != 'yes') {
+                                env.USE_CCACHE = 'no'
+                            }
 
                             // Set BUILD_PARAMS_TYPE based on ANALYZER_OPTS
                             if (env.ANALYZER_OPTS) {
@@ -1307,6 +1340,7 @@ pipeline {
                             cmakeBuildType: env.CMAKE_BUILD_TYPE,
                             dockerOs: (env.ARCH == 'aarch64') ? env.DOCKER_OS + '-aarch64' : env.DOCKER_OS,
                             forceCacheMiss: env.FORCE_CACHE_MISS == 'true',
+                            projectName: 'percona-server-public',
                             serverVersion: SERVER_VERSION,
                             s3Bucket: CLOUD_CHOSEN == 'Hetzner' ? 's3://percona-jenkins-artifactory/' : S3_ROOT_DIR + '/',
                             toolset: env.TOOLSET,
@@ -1334,6 +1368,7 @@ pipeline {
                                 cloud: CLOUD_CHOSEN,
                                 cmakeBuildType: env.CMAKE_BUILD_TYPE,
                                 dockerOs: (env.ARCH == 'aarch64') ? env.DOCKER_OS + '-aarch64' : env.DOCKER_OS,
+                                projectName: 'percona-server-public',
                                 serverVersion: SERVER_VERSION,
                                 s3Bucket: CLOUD_CHOSEN == 'Hetzner' ? 's3://percona-jenkins-artifactory/' : S3_ROOT_DIR + '/',
                                 toolset: env.TOOLSET,
@@ -1354,14 +1389,14 @@ pipeline {
                             if (BIN_FILE_NAME != '') {
                                 uploadFileToS3("$BIN_FILE_NAME", "$BUILD_TAG", 'binary.tar.gz')
                                 sh "rm -f $BIN_FILE_NAME"
-                                sh "echo 'binary    - https://s3.us-east-2.amazonaws.com/ps-build-cache/${BUILD_TAG}/binary.tar.gz' >> public_url"
+                                appendDownloadLink('binary   ', "${BUILD_TAG}/binary.tar.gz")
                                 archive_public_url = true
                             } else {
                                 error('Cannot find compiled archive')
                             }
                             if (LOG_FILE_NAME != '') {
                                 uploadFileToS3("$LOG_FILE_NAME", "$BUILD_TAG", 'build.log.gz')
-                                sh "echo 'build log - https://s3.us-east-2.amazonaws.com/ps-build-cache/${BUILD_TAG}/build.log.gz' >> public_url"
+                                appendDownloadLink('build log', "${BUILD_TAG}/build.log.gz")
                                 archive_public_url = true
                                 archiveArtifacts 'build.log.gz'
                                 sh '''
