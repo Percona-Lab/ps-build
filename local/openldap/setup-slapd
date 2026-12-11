@@ -1,0 +1,140 @@
+#!/bin/bash
+# Runs once, while the image is built. Configures slapd, loads the directories of the auth_ldap
+# suite and checks them, so a broken directory fails the build and never reaches a test run.
+
+set -o errexit
+set -o pipefail
+set -o xtrace
+
+BOOTSTRAP_DIR=/opt/openldap/bootstrap
+EXAMPLE_DIR=/opt/openldap/example
+SSL_DIR=/etc/ldap/ssl
+LDAP_DOMAIN=planetexpress.com
+ADMIN_DN="cn=admin,dc=planetexpress,dc=com"
+ADMIN_PASSWORD=GoodNewsEveryone
+EXAMPLE_ADMIN_DN="cn=admin,dc=example,dc=com"
+PERCONATEST_DIR=/opt/openldap/perconatest
+PERCONATEST_ADMIN_DN="cn=admin,dc=perconatest,dc=com"
+PERCONATEST_USERS_DN="cn=Users,dc=perconatest,dc=com"
+PERCONATEST_USER_DN="cn=zoidberg,${PERCONATEST_USERS_DN}"
+
+configure_package() {
+    debconf-set-selections <<EOF
+slapd slapd/internal/generated_adminpw password ${ADMIN_PASSWORD}
+slapd slapd/internal/adminpw password ${ADMIN_PASSWORD}
+slapd slapd/password2 password ${ADMIN_PASSWORD}
+slapd slapd/password1 password ${ADMIN_PASSWORD}
+slapd slapd/dump_database_destdir string /var/backups/slapd-VERSION
+slapd slapd/domain string ${LDAP_DOMAIN}
+slapd shared/organization string Planet Express, Inc.
+slapd slapd/backend string MDB
+slapd slapd/purge_database boolean true
+slapd slapd/move_old_database boolean true
+slapd slapd/allow_ldap_v2 boolean false
+slapd slapd/no_configuration boolean false
+slapd slapd/dump_database select when needed
+EOF
+    DEBIAN_FRONTEND=noninteractive dpkg-reconfigure slapd
+}
+
+make_certificate() {
+    # The tests do not verify the certificate, so a self-signed one is enough.
+    mkdir -p "${SSL_DIR}"
+    openssl req -subj "/CN=${LDAP_DOMAIN}" -new -newkey rsa:2048 -days 3650 -nodes -x509 \
+        -keyout "${SSL_DIR}/ldap.key" -out "${SSL_DIR}/ldap.crt"
+    chmod 600 "${SSL_DIR}/ldap.key"
+}
+
+start_slapd() {
+    mkdir -p /var/lib/ldap-example /var/lib/ldap-perconatest
+    chown -R openldap:openldap /etc/ldap /var/lib/ldap-example /var/lib/ldap-perconatest
+    # slapd sizes its descriptor table from the open-file limit and aborts when a Docker host
+    # sets that limit very high. The test suite needs far fewer than 1024 descriptors.
+    echo "open-file limit before: $(ulimit -n)"
+    ulimit -n 1024
+    slapd -h "ldapi:///" -u openldap -g openldap
+    for _ in $(seq 1 30); do
+        if ldapsearch -Q -Y EXTERNAL -H ldapi:/// -b cn=config -s base dn >/dev/null 2>&1; then
+            return 0
+        fi
+        sleep 1
+    done
+    echo "slapd did not start"
+    exit 1
+}
+
+stop_slapd() {
+    local slapd_pid
+    slapd_pid=$(cat /run/slapd/slapd.pid)
+    kill -INT "${slapd_pid}"
+    for _ in $(seq 1 30); do
+        if ! kill -0 "${slapd_pid}" 2>/dev/null; then
+            return 0
+        fi
+        sleep 1
+    done
+    echo "slapd did not stop"
+    exit 1
+}
+
+load_planetexpress() {
+    local config_file data_file
+    for config_file in msad tls logging memberof; do
+        ldapmodify -Q -Y EXTERNAL -H ldapi:/// -f "${BOOTSTRAP_DIR}/config/${config_file}.ldif"
+    done
+    while IFS= read -r data_file; do
+        ldapadd -x -H ldapi:/// -D "${ADMIN_DN}" -w "${ADMIN_PASSWORD}" -f "${data_file}"
+    done < <(find "${BOOTSTRAP_DIR}/data" -maxdepth 1 -name '*_*.ldif' -type f | sort)
+}
+
+load_example() {
+    ldapmodify -Q -Y EXTERNAL -H ldapi:/// -f "${EXAMPLE_DIR}/database.ldif"
+    ldapmodify -Q -Y EXTERNAL -H ldapi:/// -f "${EXAMPLE_DIR}/sasl.ldif"
+    ldapadd -x -H ldapi:/// -D "${EXAMPLE_ADMIN_DN}" -w "${ADMIN_PASSWORD}" -f "${EXAMPLE_DIR}/data.ldif"
+}
+
+load_perconatest() {
+    ldapmodify -Q -Y EXTERNAL -H ldapi:/// -f "${PERCONATEST_DIR}/schema.ldif"
+    ldapmodify -Q -Y EXTERNAL -H ldapi:/// -f "${PERCONATEST_DIR}/database.ldif"
+    ldapadd -x -H ldapi:/// -D "${PERCONATEST_ADMIN_DN}" -w "${ADMIN_PASSWORD}" \
+        -f "${PERCONATEST_DIR}/data.ldif"
+}
+
+check_directories() {
+    # A simple bind of a planetexpress user, as auth_ldap_simple does it.
+    ldapwhoami -x -H ldapi:/// -D "cn=Hermes Conrad,ou=people,dc=planetexpress,dc=com" -w hermes
+    # A SCRAM-SHA-1 bind of the example user, as auth_ldap_sasl does it.
+    ldapwhoami -Q -H ldapi:/// -Y SCRAM-SHA-1 -U john3 -w secret \
+        | grep -i -x 'dn:uid=john3,ou=People,dc=example,dc=com'
+    if ldapwhoami -Q -H ldapi:/// -Y SCRAM-SHA-1 -U john3 -w wrong >/dev/null 2>&1; then
+        echo "A SCRAM-SHA-1 bind with a wrong password was accepted"
+        exit 1
+    fi
+
+    # A simple bind of the perconatest user and a search by sAMAccountName, as
+    # auth_ldap_simple_ad does them.
+    ldapwhoami -x -H ldapi:/// -D "${PERCONATEST_USER_DN}" -w Bergzoid11
+    ldapsearch -x -LLL -H ldapi:/// -D "${PERCONATEST_USER_DN}" -w Bergzoid11 \
+            -b "${PERCONATEST_USERS_DN}" "samAccountName=zoidberg" dn \
+        | grep -i -x "dn: ${PERCONATEST_USER_DN}"
+
+    if ldapwhoami -x -H ldapi:/// -D "${PERCONATEST_USER_DN}" -w wrong >/dev/null 2>&1; then
+        echo "A simple bind with a wrong password was accepted"
+        exit 1
+    fi
+
+    if ldapsearch -x -LLL -H ldapi:/// -b "${PERCONATEST_USERS_DN}" "samAccountName=zoidberg" dn \
+            2>/dev/null | grep -q '^dn: '; then
+        echo "An anonymous search read the perconatest directory"
+        exit 1
+    fi
+}
+
+configure_package
+make_certificate
+start_slapd
+load_planetexpress
+load_example
+load_perconatest
+check_directories
+stop_slapd
