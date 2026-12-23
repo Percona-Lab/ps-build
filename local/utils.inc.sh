@@ -110,6 +110,18 @@ function filter_valgrind_log_to_files() {
 }
 
 
+# Run curl for a GitHub URL, authenticated with JNKPercona_token when it is set.
+# The token is sent only to GitHub hosts. It is passed on stdin, which keeps it out of
+# the xtrace log and the process list.
+function github_curl() {
+    if [[ -n "${JNKPercona_token:+set}" && " $*" =~ " https://"(api\.github|raw\.githubusercontent)\.com/ ]]; then
+        curl -K - "$@" <<< "user = \"x-access-token:${JNKPercona_token}\""
+    else
+        curl "$@"
+    fi
+}
+
+
 # Clone git repository if REPO_DIR doesn't exist.
 # Then checkout to a commit_id, a tag, or a branch.
 function setup_git_repo() {

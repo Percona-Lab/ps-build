@@ -3,20 +3,26 @@
 #  possible vars:
 #      GIT_REPO
 #      BRANCH
+#      JNKPercona_token - GitHub token, must be exported; without it GitHub is accessed anonymously
 
 set -o errexit
 set -o xtrace
 
 ROOT_DIR=$(cd $(dirname $0)/..; pwd -P)/sources
 
-if [ ! -d "${ROOT_DIR}" ]; then
-    if [[ "${GIT_REPO}" =~ (post-eol|private|eol-dev) ]]; then
-        GIT_REPO=$(echo ${GIT_REPO} | sed -e "s|github|${JNKPercona_token}@github|")
-    fi
+# GitHub may reject anonymous access even to public repositories, so let git answer with the token.
+# Settings passed with "git -c" are inherited by the clones started by "git submodule update".
+# Single quotes: the helper reads the token from the environment, which keeps it out of
+# the xtrace log, the process list and .git/config.
+GIT_AUTH=()
+if [ -n "${JNKPercona_token:+set}" ]; then
+    GIT_AUTH=(-c 'credential.https://github.com.helper=!f() { if [ "$1" = get ]; then echo username=x-access-token; echo "password=${JNKPercona_token}"; fi; }; f')
+fi
 
+if [ ! -d "${ROOT_DIR}" ]; then
     CLONE_RETRIES=3
     for i in $(seq 1 ${CLONE_RETRIES}); do
-        if git clone "${GIT_REPO:-https://github.com/percona/percona-server}" "${ROOT_DIR}"; then
+        if git "${GIT_AUTH[@]}" clone "${GIT_REPO:-https://github.com/percona/percona-server}" "${ROOT_DIR}"; then
             break
         fi
         echo "git clone failed (attempt ${i}/${CLONE_RETRIES}), cleaning up and retrying in 15s..."
@@ -33,14 +39,14 @@ pushd $ROOT_DIR
 
     if [ -n "${GIT_REPO}" ]; then
         git remote set-url origin "${GIT_REPO}"
-        git fetch --all --tags
+        git "${GIT_AUTH[@]}" fetch --all --tags
     fi
 
     git reset --hard
     git clean -xdf
 
     if [ -n "${BRANCH}" ]; then
-        git fetch --all --tags
+        git "${GIT_AUTH[@]}" fetch --all --tags
         git checkout "${BRANCH}"
 
         # If BRANCH is actually a branch (not a tag or commit hash),
@@ -51,5 +57,5 @@ pushd $ROOT_DIR
     fi
 
     # update to the pinned revisions
-    git submodule update --init
+    git "${GIT_AUTH[@]}" submodule update --init
 popd
