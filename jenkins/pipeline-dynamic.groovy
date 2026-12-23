@@ -912,10 +912,10 @@ def getServerVersion() {
         sh '''#!/bin/bash
             set -xe
 
-            if [[ $USE_PR == "true" ]]; then
-                # For MICRO_LABEL host import apt_get_retry(), yum_retry() from utils.inc.sh
-                source ./local/utils.inc.sh
+            # import github_curl(), apt_get_retry(), yum_retry() from utils.inc.sh
+            source ./local/utils.inc.sh
 
+            if [[ $USE_PR == "true" ]]; then
                 if [ -f /usr/bin/yum ]; then
                     yum_retry makecache
                     yum_retry -y install jq
@@ -924,19 +924,16 @@ def getServerVersion() {
                     apt_get_retry install -y jq
                 fi
 
-                GIT_REPO=$(curl -s https://api.github.com/repos/percona/percona-server/pulls/$BRANCH | jq -r '.head.repo.html_url')
-                BRANCH=$(curl -s https://api.github.com/repos/percona/percona-server/pulls/$BRANCH | jq -r '.head.ref')
+                GIT_REPO=$(github_curl -s https://api.github.com/repos/percona/percona-server/pulls/$BRANCH | jq -r '.head.repo.html_url')
+                BRANCH=$(github_curl -s https://api.github.com/repos/percona/percona-server/pulls/$BRANCH | jq -r '.head.ref')
             fi
 
             # Drop a trailing slash: "repo/" + "/${BRANCH}/..." gives a "//" raw URL that GitHub 307-redirects
             GIT_REPO_LINK=${GIT_REPO%/}
-            if [[ "${GIT_REPO_LINK}" =~ (post-eol|private|eol-dev) ]]; then
-                GIT_REPO_LINK=$(echo ${GIT_REPO_LINK} | sed -e "s|github|x-access-token:${JNKPercona_token}@github|g")
-            fi
             RAW_VERSION_LINK=$(echo ${GIT_REPO_LINK%.git} | sed -e "s:github.com:raw.githubusercontent.com:g")
 
             for FNAME in MYSQL_VERSION VERSION; do
-                if curl -fsSL -o ${VERSION_FILE} ${RAW_VERSION_LINK}/${BRANCH}/${FNAME} && [[ -s ${VERSION_FILE} ]]; then
+                if github_curl -fsSL -o ${VERSION_FILE} ${RAW_VERSION_LINK}/${BRANCH}/${FNAME} && [[ -s ${VERSION_FILE} ]]; then
                     echo "Downloaded ${FNAME}"
                     break
                 fi
@@ -973,18 +970,16 @@ void setupSuiteQueue() {
         set -xe
         rm -f ${WORKSPACE}/suites.flat
         if [[ "${FULL_MTR}" == "yes" ]]; then
+            # import github_curl(), get_default_suites_80() from utils.inc.sh
+            source ./local/utils.inc.sh
+
             # Drop a trailing slash: "repo/" + "/${BRANCH}/..." gives a "//" raw URL that GitHub 307-redirects
             GIT_REPO_LINK=${GIT_REPO%/}
-            if [[ "${GIT_REPO_LINK}" =~ (post-eol|private|eol-dev) ]]; then
-                GIT_REPO_LINK=$(echo ${GIT_REPO_LINK} | sed -e "s|github|x-access-token:${JNKPercona_token}@github|g")
-            fi
             RAW_VERSION_LINK=$(echo ${GIT_REPO_LINK%.git} | sed -e "s:github.com:raw.githubusercontent.com:g")
 
-            curl -fsSL ${RAW_VERSION_LINK}/${BRANCH}/mysql-test/mysql-test-run.pl -o ${WORKSPACE}/mysql-test-run.pl
+            github_curl -fsSL ${RAW_VERSION_LINK}/${BRANCH}/mysql-test/mysql-test-run.pl -o ${WORKSPACE}/mysql-test-run.pl
             grep -q opt_only_big_test ${WORKSPACE}/mysql-test-run.pl || { echo "ERROR: Parallel MTRs require server that supports --only-big-test"; exit 1; }
 
-            # import get_default_suites_80() from utils.inc.sh
-            source ./local/utils.inc.sh
             get_default_suites_80 ${WORKSPACE}/mysql-test-run.pl | tr ',' '\\n' | awk 'NF' > ${WORKSPACE}/suites.flat
             # get_default_suites_80 only reads the DEFAULT_SUITES qw(...) block; mysql-test-run.pl
             # appends "router" at runtime for 9.5+, so it is absent from that block and would
