@@ -1,6 +1,7 @@
 library changelog: false, identifier: 'lib@master', retriever: modernSCM([
     $class: 'GitSCMSource',
-    remote: 'https://github.com/Percona-Lab/jenkins-pipelines.git'
+    remote: 'https://github.com/Percona-Lab/jenkins-pipelines.git',
+    credentialsId: 'JNKPercona-git'
 ])
 
 // Cache configuration constants
@@ -284,7 +285,7 @@ void doTestWorkerJobWithoutGuard(Integer WORKER_ID, String SUITES, String STANDA
                 '''
             }
 
-            git branch: JENKINS_SCRIPTS_BRANCH, url: JENKINS_SCRIPTS_REPO
+            git branch: JENKINS_SCRIPTS_BRANCH, credentialsId: 'JNKPercona-git', url: JENKINS_SCRIPTS_REPO
 
             script {
                 prepareWorkspace(WORKER_ID, UNIT_TESTS)
@@ -776,7 +777,7 @@ pipeline {
                         VAULT_V2_DEV_ROOT_TOKEN = 'VAULT_V2_DEV_TOKEN'
                     }
                 }
-                git branch: JENKINS_SCRIPTS_BRANCH, url: JENKINS_SCRIPTS_REPO
+                git branch: JENKINS_SCRIPTS_BRANCH, credentialsId: 'JNKPercona-git', url: JENKINS_SCRIPTS_REPO
 
                 script {
                     // A build can have no cause at all (Replay, or the EC2 Fleet
@@ -821,7 +822,7 @@ pipeline {
                             echo "JENKINS_SCRIPTS_BRANCH: $JENKINS_SCRIPTS_BRANCH"
                             echo "JENKINS_SCRIPTS_REPO: $JENKINS_SCRIPTS_REPO"
                         }
-                        git branch: JENKINS_SCRIPTS_BRANCH, url: JENKINS_SCRIPTS_REPO
+                        git branch: JENKINS_SCRIPTS_BRANCH, credentialsId: 'JNKPercona-git', url: JENKINS_SCRIPTS_REPO
 
                         script {
                             try {
