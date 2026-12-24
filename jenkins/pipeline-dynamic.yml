@@ -17,6 +17,7 @@
       scm:
         - git:
             url: "{scripts_repo}"
+            credentials-id: JNKPercona-git
             branches:
             - "{scripts_branch}"
             wipe-workspace: false
