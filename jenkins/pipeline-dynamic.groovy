@@ -1,6 +1,7 @@
 library changelog: false, identifier: 'lib@master', retriever: modernSCM([
     $class: 'GitSCMSource',
-    remote: 'https://github.com/Percona-Lab/jenkins-pipelines.git'
+    remote: 'https://github.com/Percona-Lab/jenkins-pipelines.git',
+    credentialsId: 'JNKPercona-git'
 ])
 
 // =====================================================================================
@@ -1214,7 +1215,7 @@ pipeline {
                         VAULT_V2_DEV_ROOT_TOKEN = 'VAULT_V2_DEV_TOKEN'
                     }
                 }
-                git branch: JENKINS_SCRIPTS_BRANCH, url: JENKINS_SCRIPTS_REPO
+                git branch: JENKINS_SCRIPTS_BRANCH, credentialsId: 'JNKPercona-git', url: JENKINS_SCRIPTS_REPO
 
                 script {
                     BUILD_TRIGGER_BY = " (${currentBuild.getBuildCauses()[0].userId})"
@@ -1262,7 +1263,7 @@ pipeline {
                             echo "JENKINS_SCRIPTS_BRANCH: $JENKINS_SCRIPTS_BRANCH"
                             echo "JENKINS_SCRIPTS_REPO: $JENKINS_SCRIPTS_REPO"
                         }
-                        git branch: JENKINS_SCRIPTS_BRANCH, url: JENKINS_SCRIPTS_REPO
+                        git branch: JENKINS_SCRIPTS_BRANCH, credentialsId: 'JNKPercona-git', url: JENKINS_SCRIPTS_REPO
 
                         script {
                             try {
@@ -1475,7 +1476,7 @@ pipeline {
                                 return {
                                     def workerBody = {
                                         timeout(time: PIPELINE_TIMEOUT, unit: 'HOURS') {
-                                            git branch: JENKINS_SCRIPTS_BRANCH, url: JENKINS_SCRIPTS_REPO
+                                            git branch: JENKINS_SCRIPTS_BRANCH, credentialsId: 'JNKPercona-git', url: JENKINS_SCRIPTS_REPO
                                             // primary reuses the build node: keep sources/+work/build for unit tests
                                             prepareWorkspace(workerId, primary)
                                             downloadFilesForTests()
@@ -1701,7 +1702,7 @@ pipeline {
                                                             // be missing from the rerun entirely. Unlike a queued suite,
                                                             // nothing else tracks it - finalizeOrphans() only knows the
                                                             // suite queue, and a special never enters it.
-                                                            git branch: JENKINS_SCRIPTS_BRANCH, url: JENKINS_SCRIPTS_REPO
+                                                            git branch: JENKINS_SCRIPTS_BRANCH, credentialsId: 'JNKPercona-git', url: JENKINS_SCRIPTS_REPO
                                                             prepareWorkspace(workerId, false)
                                                             downloadFilesForTests()
                                                             dockerEcrLogin()
