@@ -1,0 +1,13 @@
+# The Active Directory schema elements that auth_ldap_simple_ad reads: the cn=Users container and
+# the sAMAccountName of a user. The OIDs are the ones of Active Directory.
+dn: cn=msad-user,cn=schema,cn=config
+changetype: add
+objectClass: olcSchemaConfig
+cn: msad-user
+olcAttributeTypes: ( 1.2.840.113556.1.4.221 NAME 'sAMAccountName'
+  EQUALITY caseIgnoreMatch SUBSTR caseIgnoreSubstringsMatch
+  SYNTAX 1.3.6.1.4.1.1466.115.121.1.15 SINGLE-VALUE )
+olcObjectClasses: ( 1.2.840.113556.1.3.23 NAME 'container'
+  SUP top STRUCTURAL MUST cn )
+olcObjectClasses: ( 1.2.840.113556.1.5.6 NAME 'securityPrincipal'
+  SUP top AUXILIARY MUST sAMAccountName )

@@ -1,0 +1,9 @@
+# Maps the SASL identity of a SCRAM-SHA-1 bind to the user entry under ou=People,dc=example,dc=com.
+# slapd reads the password of that entry, which is why the entry stores it in clear text.
+dn: cn=config
+changetype: modify
+add: olcAuthzRegexp
+olcAuthzRegexp: {0}"uid=([^,]+)(,cn=[^,]+)?,cn=scram-sha-1,cn=auth" "uid=$1,ou=People,dc=example,dc=com"
+-
+replace: olcSaslAuxprops
+olcSaslAuxprops: slapd
