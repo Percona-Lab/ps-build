@@ -55,6 +55,19 @@ pipeline {
                     '''
                     git branch: JENKINS_SCRIPTS_BRANCH, url: JENKINS_SCRIPTS_REPO
                     sh '''#!/bin/bash -x
+                        # Runs a transfer up to 12 times, then fails the step
+                        s3_retry() {
+                            attempt=1
+                            until "$@"; do
+                                if [ "$attempt" -ge 12 ]; then
+                                    echo "ERROR: failed 12 times: $*"
+                                    exit 1
+                                fi
+                                attempt=$((attempt+1))
+                                sleep 5
+                            done
+                        }
+
                         git reset --hard
                         git clean -xdf
                         sudo rm -rf sources
@@ -78,15 +91,11 @@ pipeline {
                         gzip build.log
 
                         if [[ -f build.log.gz ]]; then
-                            until aws s3 cp --no-progress build.log.gz s3://ps-build-cache/${BUILD_TAG}/build.log.gz; do
-                                sleep 5
-                            done
+                            s3_retry aws s3 cp --no-progress build.log.gz s3://ps-build-cache/${BUILD_TAG}/build.log.gz
                         fi
 
                         if [[ -f \$(ls sources/results/*.tar.gz | head -1) ]]; then
-                            until aws s3 cp --no-progress sources/results/*.tar.gz s3://ps-build-cache/${BUILD_TAG}/binary.tar.gz; do
-                                sleep 5
-                            done
+                            s3_retry aws s3 cp --no-progress sources/results/*.tar.gz s3://ps-build-cache/${BUILD_TAG}/binary.tar.gz
                         else
                             echo cannot find compiled archive
                             exit 1
@@ -121,16 +130,27 @@ pipeline {
                         string(credentialsId: 'VAULT_V1_DEV_TOKEN', variable: 'VAULT_V1_DEV_TOKEN'),
                         string(credentialsId: 'VAULT_V2_DEV_TOKEN', variable: 'VAULT_V2_DEV_TOKEN')]) {
                             sh '''#!/bin/bash -x
+                                # Runs a transfer up to 12 times, then fails the step
+                                s3_retry() {
+                                    attempt=1
+                                    until "$@"; do
+                                        if [ "$attempt" -ge 12 ]; then
+                                            echo "ERROR: failed 12 times: $*"
+                                            exit 1
+                                        fi
+                                        attempt=$((attempt+1))
+                                        sleep 5
+                                    done
+                                }
+
                                 git reset --hard
                                 git clean -xdf
                                 ls -la ./ || true
                                 ls -la sources/ || true
                                 ls -la sources/results/ || true
                                 rm -rf sources/results/*
-                                until aws s3 cp --no-progress s3://ps-build-cache/${BUILD_TAG}/binary.tar.gz ./sources/results/binary.tar.gz; do
-                                    sleep 5
-                                    mkdir -p sources/results
-                                done
+                                mkdir -p sources/results
+                                s3_retry aws s3 cp --no-progress s3://ps-build-cache/${BUILD_TAG}/binary.tar.gz ./sources/results/binary.tar.gz
 
                                 if [ -f /usr/bin/yum ]; then
                                     sudo yum -y install jq
@@ -159,9 +179,7 @@ pipeline {
                                 "
 
                                 echo Archive test: \$(date -u "+%s")
-                                until aws s3 sync --no-progress --exclude 'binary.tar.gz' ./sources/results/ s3://ps-build-cache/${BUILD_TAG}/; do
-                                    sleep 5
-                                done
+                                s3_retry aws s3 sync --no-progress --exclude 'binary.tar.gz' ./sources/results/ s3://ps-build-cache/${BUILD_TAG}/
                             '''
                     }
                 }

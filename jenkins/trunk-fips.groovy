@@ -9,10 +9,21 @@ void build(String CMAKE_BUILD_TYPE) {
         '''
         copyArtifacts filter: 'PIPELINE_BUILD_NUMBER', projectName: "${UPSTREAM_JOBNAME}/CMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE},DOCKER_OS=centos:7", selector: specific(UPSTREAM_NUMBER)
         sh """
+            # Runs a transfer up to 12 times, then fails the step
+            s3_retry() {
+                attempt=1
+                until "\$@"; do
+                    if [ "\$attempt" -ge 12 ]; then
+                        echo "ERROR: failed 12 times: \$*"
+                        exit 1
+                    fi
+                    attempt=\$((attempt+1))
+                    sleep 5
+                done
+            }
+
             PIPELINE_BUILD_NUMBER=\$(cat PIPELINE_BUILD_NUMBER)
-            until aws s3 cp --no-progress s3://ps-build-cache/jenkins-percona-server-${PS_BRANCH}-pipeline-\${PIPELINE_BUILD_NUMBER}/binary.tar.gz ./sources/results/binary.tar.gz; do
-                sleep 5
-            done
+            s3_retry aws s3 cp --no-progress s3://ps-build-cache/jenkins-percona-server-${PS_BRANCH}-pipeline-\${PIPELINE_BUILD_NUMBER}/binary.tar.gz ./sources/results/binary.tar.gz
             sudo ./docker/install-deps
 
             echo Test: \$(date -u "+%s")
@@ -26,9 +37,7 @@ void build(String CMAKE_BUILD_TYPE) {
 
             echo Archive test: \$(date -u "+%s")
             rm -rf ./sources/results/PS
-            until aws s3 sync --no-progress --exclude 'binary.tar.gz' ./sources/results/ s3://ps-build-cache/${BUILD_TAG}/${CMAKE_BUILD_TYPE}/; do
-                sleep 5
-            done
+            s3_retry aws s3 sync --no-progress --exclude 'binary.tar.gz' ./sources/results/ s3://ps-build-cache/${BUILD_TAG}/${CMAKE_BUILD_TYPE}/
         """
     }
 }
